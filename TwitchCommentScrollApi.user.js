@@ -184,6 +184,8 @@
     seenMessageIds: new Set(),
     thirdPartyEmotes: new Map(), // エモート名 → 画像URL
     emoteTableRoomId: null, // エモート表を取得済みの room-id
+    archive: null, // アーカイブ再生中の状態 (下の startArchive を参照)
+    archiveVideoId: null, // 取得を試みたアーカイブ動画ID
   };
 
   /**
@@ -520,6 +522,192 @@
     core.attachComment(parts);
   }
 
+
+  /**
+   * 現在の URL からアーカイブ動画IDを取り出す。
+   * twitch.tv/videos/<数字> 形式。
+   *
+   * @returns {string|null} 動画ID。アーカイブページでなければ null
+   */
+  function archiveVideoIdFromLocation() {
+    const pathParts = location.pathname
+      .split("/")
+      .filter((part) => part !== "");
+    if (pathParts.length !== 2 || pathParts[0] !== "videos") return null;
+    if (!/^\d+$/.test(pathParts[1])) return null;
+    return pathParts[1];
+  }
+
+  /**
+   * アーカイブのコメント1件 (GraphQL の node) からパーツ列を作る。
+   * 公式エモートは fragments の emote 付き断片で届く。
+   *
+   * @param {object} node VideoCommentsByOffsetOrCursor の node
+   * @returns {Array<object>} パーツ列
+   */
+  function buildPartsFromVodNode(node) {
+    const parts = [];
+    const counter = { images: 0 };
+    for (const fragment of node.message?.fragments ?? []) {
+      const emoteId = fragment.emote?.emoteID;
+      if (emoteId && config.showStamps && counter.images < config.emojiLimit) {
+        counter.images += 1;
+        parts.push(
+          makeImagePart(
+            `https://static-cdn.jtvnw.net/emoticons/v2/${emoteId}/default/dark/3.0`,
+            fragment.text ?? "",
+          ),
+        );
+      } else if (fragment.text) {
+        appendTextWithThirdPartyEmotes(parts, fragment.text, counter);
+      }
+    }
+    let runningOffset = 0;
+    for (const part of parts) {
+      part.offset = runningOffset;
+      runningOffset += part.width;
+    }
+    return parts;
+  }
+
+  /**
+   * アーカイブのコメントを再生位置に合わせて流す。
+   * Web版プレイヤーが使う GraphQL (VideoCommentsByOffsetOrCursor) を
+   * 再生位置のオフセット指定で引き、少し先まで取得しておいて
+   * 再生位置に到達したものから流す。シークしたら取り直す。
+   *
+   * @param {string} videoId 動画ID
+   * @param {number} generation 世代番号
+   */
+  function startArchive(videoId, generation) {
+    const archive = {
+      videoId,
+      buffer: [], // {offsetSeconds, node} の列 (時刻順)
+      // 途中から開いた場合は現在の再生位置から取得を始める。
+      fetchedUntilOffset: document.querySelector("video")?.currentTime ?? 0,
+      lastCurrentTime: document.querySelector("video")?.currentTime ?? null,
+      fetching: false,
+      timerId: null,
+    };
+    apiState.archive = archive;
+    archive.timerId = setInterval(() => {
+      tickArchive(archive, generation);
+    }, 500);
+  }
+
+  /**
+   * アーカイブ再生の定期処理。先読みと、再生位置に来たコメントの表示。
+   *
+   * @param {object} archive アーカイブ状態
+   * @param {number} generation 世代番号
+   */
+  function tickArchive(archive, generation) {
+    if (generation !== apiState.generation) return;
+    const videoElement = document.querySelector("video");
+    if (!videoElement || !Number.isFinite(videoElement.currentTime)) return;
+    const currentTime = videoElement.currentTime;
+
+    if (
+      archive.lastCurrentTime !== null &&
+      Math.abs(currentTime - archive.lastCurrentTime) > 3
+    ) {
+      archive.buffer = [];
+      archive.fetchedUntilOffset = currentTime;
+      apiState.seenMessageIds.clear();
+    }
+    archive.lastCurrentTime = currentTime;
+
+    fetchArchiveAhead(archive, generation, currentTime);
+
+    while (archive.buffer.length > 0) {
+      const head = archive.buffer[0];
+      if (head.offsetSeconds > currentTime + 0.2) break;
+      archive.buffer.shift();
+      if (head.offsetSeconds < currentTime - 10) continue;
+      const nodeId = head.node.id;
+      if (nodeId) {
+        if (apiState.seenMessageIds.has(nodeId)) continue;
+        apiState.seenMessageIds.add(nodeId);
+      }
+      core.attachComment(buildPartsFromVodNode(head.node));
+    }
+  }
+
+  /**
+   * 再生位置の少し先までのコメントを GraphQL で取得してバッファへ入れる。
+   *
+   * @param {object} archive アーカイブ状態
+   * @param {number} generation 世代番号
+   * @param {number} currentTime 現在の再生位置 (秒)
+   */
+  async function fetchArchiveAhead(archive, generation, currentTime) {
+    if (archive.fetching) return;
+    if (archive.fetchedUntilOffset >= currentTime + 60) return;
+    archive.fetching = true;
+    try {
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        if (generation !== apiState.generation) return;
+        if (archive.fetchedUntilOffset >= currentTime + 60) break;
+        const response = await fetch("https://gql.twitch.tv/gql", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Client-ID": "kd1unb4b3q4t58fwlpcbzcbnm76a8fp",
+          },
+          body: JSON.stringify({
+            operationName: "VideoCommentsByOffsetOrCursor",
+            variables: {
+              videoID: archive.videoId,
+              contentOffsetSeconds: Math.floor(archive.fetchedUntilOffset),
+            },
+            extensions: {
+              persistedQuery: {
+                version: 1,
+                sha256Hash:
+                  "b70a3591ff0f4e0313d126c6a1502d79a1c02baebb288227c582044aa76adf6a",
+              },
+            },
+          }),
+        });
+        if (!response.ok) break;
+        const responseJson = await response.json();
+        if (generation !== apiState.generation) return;
+        const videoData = responseJson?.data?.video;
+        if (!videoData) break;
+        // チャンネルIDが分かるので、外部エモート表も引いておく。
+        const roomId = videoData.creator?.id;
+        if (roomId) loadThirdPartyEmoteTable(roomId);
+        const edges = videoData.comments?.edges ?? [];
+        let lastOffset = null;
+        for (const edge of edges) {
+          const node = edge?.node;
+          if (!node || !Number.isFinite(node.contentOffsetSeconds)) continue;
+          lastOffset = node.contentOffsetSeconds;
+          if (node.contentOffsetSeconds >= archive.fetchedUntilOffset - 1) {
+            archive.buffer.push({
+              offsetSeconds: node.contentOffsetSeconds,
+              node,
+            });
+          }
+        }
+        archive.buffer.sort((a, b) => a.offsetSeconds - b.offsetSeconds);
+        if (!videoData.comments?.pageInfo?.hasNextPage) {
+          archive.fetchedUntilOffset = currentTime + 3600;
+          break;
+        }
+        if (lastOffset !== null && lastOffset >= archive.fetchedUntilOffset) {
+          archive.fetchedUntilOffset = lastOffset + 1;
+        } else {
+          archive.fetchedUntilOffset += 30;
+        }
+      }
+    } catch {
+      // 次の定期処理で再試行する。
+    } finally {
+      archive.fetching = false;
+    }
+  }
+
   /**
    * IRC 接続を止める (チャンネル切り替え・離脱時)。
    */
@@ -535,6 +723,11 @@
       apiState.socket.close();
       apiState.socket = null;
     }
+    if (apiState.archive?.timerId != null) {
+      clearInterval(apiState.archive.timerId);
+    }
+    apiState.archive = null;
+    apiState.archiveVideoId = null;
     apiState.seenMessageIds.clear();
     apiState.thirdPartyEmotes.clear();
     apiState.emoteTableRoomId = null;
@@ -545,8 +738,16 @@
    * 既に同じチャンネルへ接続中なら何もしない。
    */
   function ensureIrcConnection() {
+    const archiveVideoId = archiveVideoIdFromLocation();
+    if (archiveVideoId) {
+      if (apiState.archiveVideoId === archiveVideoId) return;
+      disconnectIrc();
+      apiState.archiveVideoId = archiveVideoId;
+      startArchive(archiveVideoId, apiState.generation);
+      return;
+    }
     const channel = channelFromLocation();
-    if (channel === apiState.channel) return;
+    if (channel === apiState.channel && !apiState.archive) return;
     disconnectIrc();
     if (!channel) return;
     apiState.channel = channel;
