@@ -588,11 +588,12 @@
       lastCurrentTime: document.querySelector("video")?.currentTime ?? null,
       fetching: false,
       timerId: null,
+      offsetCounts: new Map(), // 同じ秒のコメント数 (表示タイミング分散用)
     };
     apiState.archive = archive;
     archive.timerId = setInterval(() => {
       tickArchive(archive, generation);
-    }, 500);
+    }, 100);
   }
 
   /**
@@ -612,6 +613,7 @@
       Math.abs(currentTime - archive.lastCurrentTime) > 3
     ) {
       archive.buffer = [];
+      archive.offsetCounts = new Map();
       archive.fetchedUntilOffset = currentTime;
       apiState.seenMessageIds.clear();
     }
@@ -621,7 +623,7 @@
 
     while (archive.buffer.length > 0) {
       const head = archive.buffer[0];
-      if (head.offsetSeconds > currentTime + 0.2) break;
+      if (head.displayOffsetSeconds > currentTime + 0.2) break;
       archive.buffer.shift();
       if (head.offsetSeconds < currentTime - 10) continue;
       const nodeId = head.node.id;
@@ -684,13 +686,24 @@
           if (!node || !Number.isFinite(node.contentOffsetSeconds)) continue;
           lastOffset = node.contentOffsetSeconds;
           if (node.contentOffsetSeconds >= archive.fetchedUntilOffset - 1) {
+            // 時刻は秒単位でしか分からないので、同じ秒のコメントは
+            // 1秒の中へ少しずつずらして流す (一斉に流れるのを防ぐ)。
+            const sameSecondCount =
+              archive.offsetCounts.get(node.contentOffsetSeconds) ?? 0;
+            archive.offsetCounts.set(
+              node.contentOffsetSeconds,
+              sameSecondCount + 1,
+            );
             archive.buffer.push({
               offsetSeconds: node.contentOffsetSeconds,
+              displayOffsetSeconds:
+                node.contentOffsetSeconds +
+                Math.min(sameSecondCount * 0.15, 0.9),
               node,
             });
           }
         }
-        archive.buffer.sort((a, b) => a.offsetSeconds - b.offsetSeconds);
+        archive.buffer.sort((a, b) => a.displayOffsetSeconds - b.displayOffsetSeconds);
         if (!videoData.comments?.pageInfo?.hasNextPage) {
           archive.fetchedUntilOffset = currentTime + 3600;
           break;
