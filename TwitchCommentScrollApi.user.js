@@ -3,7 +3,7 @@
 // @namespace   masamasa1029.twitch-comment-scroll-api
 // @description Twitch のコメントをニコニコ風にスクロールさせます（コメントは匿名IRCから取得、7TV/BTTV/FFZエモート対応）。
 // @match       https://www.twitch.tv/*
-// @version     0.2.3
+// @version     0.2.4
 // 原作: knoa (kona) さんの "Twitch Screen Comment Scroller"
 //   https://greasyfork.org/ja/scripts/376225
 // 本スクリプトは、その改修版 "Twitch Screen Comment Scroller(fix)"
@@ -583,7 +583,9 @@
     const archive = {
       videoId,
       buffer: [], // {offsetSeconds, node} の列 (時刻順)
+      history: [], // 表示済みコメント (後方シークで再利用する)
       // 途中から開いた場合は現在の再生位置から取得を始める。
+      fetchedFromOffset: document.querySelector("video")?.currentTime ?? 0,
       fetchedUntilOffset: document.querySelector("video")?.currentTime ?? 0,
       lastCurrentTime: document.querySelector("video")?.currentTime ?? null,
       fetching: false,
@@ -613,9 +615,21 @@
       archive.lastCurrentTime !== null &&
       Math.abs(currentTime - archive.lastCurrentTime) > 3
     ) {
-      archive.buffer = [];
-      archive.offsetCounts = new Map();
-      archive.fetchedUntilOffset = currentTime;
+      // シーク先が取得済み範囲内ならバッファを捨てずに再利用する
+      // (捨てると再取得の待ち時間だけコメントが止まる)。
+      // 範囲外なら、未来ぶんのバッファは残しつつシーク先から取得し直す。
+      // ここで取得済み扱いにすると、未取得区間が空白のまま流れない。
+      archive.buffer = [...archive.history, ...archive.buffer]
+        .filter((entry) => entry.displayOffsetSeconds >= currentTime - 2)
+        .sort((a, b) => a.displayOffsetSeconds - b.displayOffsetSeconds);
+      if (
+        currentTime < archive.fetchedFromOffset - 2 ||
+        currentTime > archive.fetchedUntilOffset
+      ) {
+        archive.fetchedFromOffset = currentTime;
+        archive.fetchedUntilOffset = currentTime;
+      }
+      archive.history = [];
       apiState.seenMessageIds.clear();
     }
     archive.lastCurrentTime = currentTime;
@@ -626,6 +640,8 @@
       const head = archive.buffer[0];
       if (head.displayOffsetSeconds > currentTime + 0.2) break;
       archive.buffer.shift();
+      archive.history.push(head);
+      if (archive.history.length > 5000) archive.history.shift();
       if (head.offsetSeconds < currentTime - 10) continue;
       const nodeId = head.node.id;
       if (nodeId) {
@@ -646,12 +662,12 @@
   async function fetchArchiveAhead(archive, generation, currentTime) {
     if (archive.fetching) return;
     if (Date.now() < archive.nextFetchAt) return;
-    if (archive.fetchedUntilOffset >= currentTime + 60) return;
+    if (archive.fetchedUntilOffset >= currentTime + 180) return;
     archive.fetching = true;
     try {
       for (let attempt = 0; attempt < 4; attempt += 1) {
         if (generation !== apiState.generation) return;
-        if (archive.fetchedUntilOffset >= currentTime + 60) break;
+        if (archive.fetchedUntilOffset >= currentTime + 180) break;
         const response = await fetch("https://gql.twitch.tv/gql", {
           method: "POST",
           signal: AbortSignal.timeout(10000),
@@ -723,6 +739,11 @@
           archive.fetchedUntilOffset = lastOffset + 1;
         } else {
           archive.fetchedUntilOffset += 30;
+        }
+        // 直近60秒ぶん確保できたら、残りの先読みは間隔を空けて行う。
+        if (archive.fetchedUntilOffset >= currentTime + 60) {
+          archive.nextFetchAt = Date.now() + 1500;
+          break;
         }
       }
     } catch (error) {
