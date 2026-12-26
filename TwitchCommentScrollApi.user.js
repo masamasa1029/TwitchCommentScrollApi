@@ -589,6 +589,7 @@
       fetching: false,
       timerId: null,
       offsetCounts: new Map(), // 同じ秒のコメント数 (表示タイミング分散用)
+      nextFetchAt: 0, // 取得失敗時の再試行時刻 (連打防止)
     };
     apiState.archive = archive;
     archive.timerId = setInterval(() => {
@@ -644,6 +645,7 @@
    */
   async function fetchArchiveAhead(archive, generation, currentTime) {
     if (archive.fetching) return;
+    if (Date.now() < archive.nextFetchAt) return;
     if (archive.fetchedUntilOffset >= currentTime + 60) return;
     archive.fetching = true;
     try {
@@ -652,6 +654,7 @@
         if (archive.fetchedUntilOffset >= currentTime + 60) break;
         const response = await fetch("https://gql.twitch.tv/gql", {
           method: "POST",
+          signal: AbortSignal.timeout(10000),
           headers: {
             "Content-Type": "application/json",
             "Client-ID": "kd1unb4b3q4t58fwlpcbzcbnm76a8fp",
@@ -671,11 +674,19 @@
             },
           }),
         });
-        if (!response.ok) break;
+        if (!response.ok) {
+          console.warn("[TwitchScrollApi] アーカイブ取得失敗: HTTP", response.status);
+          archive.nextFetchAt = Date.now() + 5000;
+          break;
+        }
         const responseJson = await response.json();
         if (generation !== apiState.generation) return;
         const videoData = responseJson?.data?.video;
-        if (!videoData) break;
+        if (!videoData) {
+          console.warn("[TwitchScrollApi] アーカイブ取得失敗: 応答に動画データなし");
+          archive.nextFetchAt = Date.now() + 5000;
+          break;
+        }
         // チャンネルIDが分かるので、外部エモート表も引いておく。
         const roomId = videoData.creator?.id;
         if (roomId) loadThirdPartyEmoteTable(roomId);
@@ -714,8 +725,10 @@
           archive.fetchedUntilOffset += 30;
         }
       }
-    } catch {
-      // 次の定期処理で再試行する。
+    } catch (error) {
+      // タイムアウト等。少し待ってから再試行する (連打で悪化させない)。
+      console.warn("[TwitchScrollApi] アーカイブ取得失敗:", error);
+      archive.nextFetchAt = Date.now() + 5000;
     } finally {
       archive.fetching = false;
     }
