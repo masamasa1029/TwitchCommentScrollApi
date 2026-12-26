@@ -3,7 +3,7 @@
 // @namespace   masamasa1029.twitch-comment-scroll-api
 // @description Twitch のコメントをニコニコ風にスクロールさせます（コメントは匿名IRCから取得、7TV/BTTV/FFZエモート対応）。
 // @match       https://www.twitch.tv/*
-// @version     0.1.0
+// @version     0.2.3
 // 原作: knoa (kona) さんの "Twitch Screen Comment Scroller"
 //   https://greasyfork.org/ja/scripts/376225
 // 本スクリプトは、その改修版 "Twitch Screen Comment Scroller(fix)"
@@ -37,20 +37,20 @@
     color: "#ffffff",
     outlineColor: "#000000",
     outlineWidth: 0.1,
-    opacity: 0.25,
-    fontSize: 48,
+    opacity: 0.5,
+    fontSize: 40,
     fontFamily: "Meiryo",
-    maxLines: 10,
-    duration: 5,
-    verticalMargin: 12,
+    maxLines: 0,
+    duration: 3.5,
+    verticalMargin: 10,
     showStamps: true,
-    emojiSize: 1.5,
-    emojiLimit: 10,
+    emojiSize: 1,
+    emojiLimit: 50,
     animateStamps: true,
-    canvasMaxWidth: 2560,
+    canvasMaxWidth: 1920,
     show: true,
-    placement: "center",
-    overflowMode: "drop",
+    placement: "spread",
+    overflowMode: "overlap",
     overflowGraceSec: 2,
     maxActiveComments: 0,
     maxCommentsPerLane: 0,
