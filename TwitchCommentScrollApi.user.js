@@ -3,7 +3,7 @@
 // @namespace   masamasa1029.twitch-comment-scroll-api
 // @description Twitch のコメントをニコニコ風にスクロールさせます（コメントは匿名IRCから取得、7TV/BTTV/FFZエモート対応）。
 // @match       https://www.twitch.tv/*
-// @version     0.2.4
+// @version     0.2.5
 // 原作: knoa (kona) さんの "Twitch Screen Comment Scroller"
 //   https://greasyfork.org/ja/scripts/376225
 // 本スクリプトは、その改修版 "Twitch Screen Comment Scroller(fix)"
@@ -580,15 +580,22 @@
    * @param {number} generation 世代番号
    */
   function startArchive(videoId, generation) {
+    // 描画側が掴んでいる本命の動画を優先する (ページ先頭の video は
+    // プレビュー等の別要素のことがある)。
+    const initialVideo =
+      video?.isConnected ? video : document.querySelector("video");
     const archive = {
       videoId,
       buffer: [], // {offsetSeconds, node} の列 (時刻順)
       history: [], // 表示済みコメント (後方シークで再利用する)
       // 途中から開いた場合は現在の再生位置から取得を始める。
-      fetchedFromOffset: document.querySelector("video")?.currentTime ?? 0,
-      fetchedUntilOffset: document.querySelector("video")?.currentTime ?? 0,
-      lastCurrentTime: document.querySelector("video")?.currentTime ?? null,
+      fetchedFromOffset: initialVideo?.currentTime ?? 0,
+      fetchedUntilOffset: initialVideo?.currentTime ?? 0,
+      lastCurrentTime: initialVideo?.currentTime ?? null,
       fetching: false,
+      // 取得範囲を取り直すたびに増やす。シーク前に投げた取得の応答が
+      // 遅れて返ってきても、取得済み範囲の計算へ混ぜないための世代。
+      fetchEpoch: 0,
       timerId: null,
       offsetCounts: new Map(), // 同じ秒のコメント数 (表示タイミング分散用)
       nextFetchAt: 0, // 取得失敗時の再試行時刻 (連打防止)
@@ -607,7 +614,8 @@
    */
   function tickArchive(archive, generation) {
     if (generation !== apiState.generation) return;
-    const videoElement = document.querySelector("video");
+    const videoElement =
+      video?.isConnected ? video : document.querySelector("video");
     if (!videoElement || !Number.isFinite(videoElement.currentTime)) return;
     const currentTime = videoElement.currentTime;
 
@@ -628,8 +636,34 @@
       ) {
         archive.fetchedFromOffset = currentTime;
         archive.fetchedUntilOffset = currentTime;
+        // シーク前に投げた取得の応答を捨てる。捨てないと、古い応答が
+        // 取得済み範囲をシーク先より先へ進めてしまい、シーク先付近の
+        // コメントが未取得のまま空白になってしばらく流れない。
+        archive.fetchEpoch += 1;
+        archive.nextFetchAt = 0;
       }
       archive.history = [];
+      apiState.seenMessageIds.clear();
+    }
+
+    // 取得位置が再生位置より大きく遅れていたら、現在位置へ跳ばして
+    // 自己回復する (開始時に動画要素を掴めていない場合など)。
+    // 遅れた分は表示対象外なので、跳ばしても失うものはない。
+    if (archive.fetchedUntilOffset < currentTime - 30) {
+      console.warn(
+        "[TwitchScrollApi] アーカイブ取得位置を現在位置へ合わせ直した:",
+        {
+          currentTime,
+          fetchedFromOffset: archive.fetchedFromOffset,
+          fetchedUntilOffset: archive.fetchedUntilOffset,
+        },
+      );
+      archive.buffer = [];
+      archive.history = [];
+      archive.fetchedFromOffset = currentTime;
+      archive.fetchedUntilOffset = currentTime;
+      archive.fetchEpoch += 1;
+      archive.nextFetchAt = 0;
       apiState.seenMessageIds.clear();
     }
     archive.lastCurrentTime = currentTime;
@@ -664,9 +698,11 @@
     if (Date.now() < archive.nextFetchAt) return;
     if (archive.fetchedUntilOffset >= currentTime + 180) return;
     archive.fetching = true;
+    const fetchEpoch = archive.fetchEpoch;
     try {
       for (let attempt = 0; attempt < 4; attempt += 1) {
         if (generation !== apiState.generation) return;
+        if (fetchEpoch !== archive.fetchEpoch) return;
         if (archive.fetchedUntilOffset >= currentTime + 180) break;
         const response = await fetch("https://gql.twitch.tv/gql", {
           method: "POST",
@@ -690,6 +726,8 @@
             },
           }),
         });
+        // シークで取得範囲を取り直していたら、この応答は捨てる。
+        if (fetchEpoch !== archive.fetchEpoch) return;
         if (!response.ok) {
           console.warn("[TwitchScrollApi] アーカイブ取得失敗: HTTP", response.status);
           archive.nextFetchAt = Date.now() + 5000;
@@ -697,6 +735,7 @@
         }
         const responseJson = await response.json();
         if (generation !== apiState.generation) return;
+        if (fetchEpoch !== archive.fetchEpoch) return;
         const videoData = responseJson?.data?.video;
         if (!videoData) {
           console.warn("[TwitchScrollApi] アーカイブ取得失敗: 応答に動画データなし");
@@ -747,6 +786,8 @@
         }
       }
     } catch (error) {
+      // シーク前の取得の失敗で、シーク先の取得まで遅らせない。
+      if (fetchEpoch !== archive.fetchEpoch) return;
       // タイムアウト等。少し待ってから再試行する (連打で悪化させない)。
       console.warn("[TwitchScrollApi] アーカイブ取得失敗:", error);
       archive.nextFetchAt = Date.now() + 5000;
