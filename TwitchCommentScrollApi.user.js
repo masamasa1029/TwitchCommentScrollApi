@@ -1,9 +1,9 @@
 // ==UserScript==
-// @name        Twitchコメントスクロール（API版・試作）
+// @name        Twitchコメントスクロール（API版）
 // @namespace   masamasa1029.twitch-comment-scroll-api
 // @description Twitch のコメントをニコニコ風にスクロールさせます（コメントは匿名IRCから取得、7TV/BTTV/FFZエモート対応）。
 // @match       https://www.twitch.tv/*
-// @version     0.2.5
+// @version     0.2.6
 // 原作: knoa (kona) さんの "Twitch Screen Comment Scroller"
 //   https://greasyfork.org/ja/scripts/376225
 // 本スクリプトは、その改修版 "Twitch Screen Comment Scroller(fix)"

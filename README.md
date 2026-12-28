@@ -1,4 +1,4 @@
-# Twitchコメントスクロール（API版・試作）
+# Twitchコメントスクロール（API版）
 
 Twitch のライブチャットとアーカイブのチャットリプレイをニコニコ風に動画上へ流す Tampermonkey スクリプトです。
 
@@ -22,7 +22,6 @@ https://raw.githubusercontent.com/masamasa1029/TwitchCommentScrollApi/main/Twitc
 
 - 匿名 IRC 接続と各エモートサービスの公開 API を使っているため、
   仕様変更で動かなくなることがあります
-- 試作版です
 
 ## クレジット
 
