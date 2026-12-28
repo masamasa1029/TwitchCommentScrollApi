@@ -3,7 +3,7 @@
 // @namespace   masamasa1029.twitch-comment-scroll-api
 // @description Twitch のコメントをニコニコ風にスクロールさせます（コメントは匿名IRCから取得、7TV/BTTV/FFZエモート対応）。
 // @match       https://www.twitch.tv/*
-// @version     0.2.6
+// @version     0.2.7
 // 原作: knoa (kona) さんの "Twitch Screen Comment Scroller"
 //   https://greasyfork.org/ja/scripts/376225
 // 本スクリプトは、その改修版 "Twitch Screen Comment Scroller(fix)"
@@ -1199,19 +1199,63 @@
           opacity: 1;
           z-index: 99999;
         }
+        /* Kickコメントスクロール（API版）の設定パネルと同じ見た目にそろえる。 */
         dialog#${SCRIPT_NAME}Settings {
-          color: #efeff1;
-          background: #18181b;
-          border: 1px solid #464649;
-          border-radius: 8px;
-          padding: 20px;
-          max-width: min(92vw, 420px);
+          position: fixed;
+          top: 64px;
+          right: 16px;
+          margin: 0;
+          color: #e8ecef;
+          background: #1f2428;
+          border: 1px solid #3a4249;
+          border-radius: 10px;
+          padding: 14px 16px;
+          width: min(92vw, 320px);
+          max-height: calc(100vh - 80px);
+          overflow-y: auto;
+          font: 13px/1.5 sans-serif;
+          box-shadow: 0 8px 28px rgba(0, 0, 0, .5);
         }
-        dialog#${SCRIPT_NAME}Settings::backdrop { background: rgba(0, 0, 0, .65); }
-        #${SCRIPT_NAME}Settings form { display: grid; gap: 12px; }
-        #${SCRIPT_NAME}Settings label { display: grid; gap: 4px; font: 14px sans-serif; }
-        #${SCRIPT_NAME}Settings input, #${SCRIPT_NAME}Settings select { box-sizing: border-box; width: 100%; }
-        #${SCRIPT_NAME}Settings .${SCRIPT_NAME}-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+        dialog#${SCRIPT_NAME}Settings::backdrop { background: rgba(0, 0, 0, .25); }
+        #${SCRIPT_NAME}Settings form { display: grid; gap: 6px; }
+        #${SCRIPT_NAME}Settings h2 { font-size: 14px; font-weight: bold; margin: 0 0 4px; }
+        #${SCRIPT_NAME}Settings label {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          min-height: 26px;
+        }
+        #${SCRIPT_NAME}Settings input, #${SCRIPT_NAME}Settings select {
+          box-sizing: border-box;
+          width: 110px;
+          flex: none;
+          font: inherit;
+          background: #12161a;
+          color: #e8ecef;
+          border: 1px solid #3a4249;
+          border-radius: 6px;
+          padding: 4px 6px;
+          text-align: right;
+        }
+        #${SCRIPT_NAME}Settings input[type="text"] { width: 160px; text-align: left; }
+        #${SCRIPT_NAME}Settings input[type="color"] { width: 64px; height: 26px; padding: 2px; }
+        #${SCRIPT_NAME}Settings input[type="checkbox"] { width: 16px; height: 16px; margin: 0; padding: 0; }
+        #${SCRIPT_NAME}Settings .${SCRIPT_NAME}-buttons {
+          display: flex;
+          justify-content: flex-end;
+          gap: 8px;
+          margin-top: 10px;
+        }
+        #${SCRIPT_NAME}Settings .${SCRIPT_NAME}-buttons button {
+          background: #2c343b;
+          color: #e8ecef;
+          border: 1px solid #3a4249;
+          border-radius: 6px;
+          padding: 5px 10px;
+          font: inherit;
+          cursor: pointer;
+        }
       `;
       (document.head || document.documentElement).appendChild(style);
     },
